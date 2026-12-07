@@ -1,0 +1,16 @@
+# /etc/wireguard/wg0.conf on the ROBOT (sender). Example values only.
+# Bring up with: sudo wg-quick up wg0
+[Interface]
+Address = 10.8.0.1/24
+PrivateKey = <robot private key>
+# 1280 (assumed cellular path MTU) - 60 (WireGuard over IPv4) = 1220.
+# Use 1200 if the outer packets travel over IPv6 (80 bytes of overhead).
+MTU = 1220
+
+[Peer]
+# The relay server or the operator PC - whichever has a public address.
+PublicKey = <peer public key>
+Endpoint = <public host>:51820
+AllowedIPs = 10.8.0.0/24
+# Keeps the carrier's NAT mapping open; the robot is behind CGNAT.
+PersistentKeepalive = 25

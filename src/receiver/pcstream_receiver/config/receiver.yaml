@@ -1,0 +1,31 @@
+# Parameters of pcstream_receiver. Keep the number types as written here.
+# Two receivers run side by side, one per LiDAR, in the namespaces os_a and os_b
+# (see launch/receiver.launch.py). The UDP ports are set by the launch
+# arguments port_a / port_b.
+
+# Shared by both receivers.
+/**:
+  ros__parameters:
+    bind_host: "0.0.0.0"         # set to the operator's WireGuard address to pin the interface
+
+    cloud_topic: "points"        # relative: becomes /os_a/points and /os_b/points
+    apply_lidar_to_sensor: true  # true: points in os_X_sensor; false: in os_X_lidar
+    stamp_source: "receive"      # receive | sensor (sensor needs synchronised clocks)
+    metadata_file: ""            # use a local metadata JSON instead of the in-band copy
+
+    deadline_ms: 120.0           # publish an incomplete frame after this long
+    hole_fill: true              # show missing columns from an earlier frame
+    max_stale_frames: 2          # ... for at most this many frames
+    feedback_interval_ms: 100.0
+
+# LiDAR A
+/os_a/pcstream_receiver:
+  ros__parameters:
+    frame_id: "os_a_sensor"      # use "os_a_lidar" if apply_lidar_to_sensor is false
+    allowed_sender: ""           # e.g. "10.8.0.1": drop datagrams from any other address
+
+# LiDAR B
+/os_b/pcstream_receiver:
+  ros__parameters:
+    frame_id: "os_b_sensor"      # use "os_b_lidar" if apply_lidar_to_sensor is false
+    allowed_sender: ""

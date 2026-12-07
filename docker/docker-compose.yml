@@ -1,0 +1,35 @@
+# Local two-container test: a Foxy sender with the synthetic sensor and a
+# Jazzy receiver, on a private bridge network. Not run by the author of this
+# repository's first version: treat it as a starting point.
+#
+#   docker compose -f docker/docker-compose.yml up --build
+#   docker compose -f docker/docker-compose.yml exec sender tools/netem.sh eth0 poor
+#
+# The two containers use different ROS_DOMAIN_IDs on purpose: nothing may
+# cross between them over DDS, only the UDP stream.
+services:
+  receiver:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args: {ROS_DISTRO: jazzy, SIDE: receiver}
+    environment: {ROS_DOMAIN_ID: "42"}
+    networks: {link: {ipv4_address: 172.28.0.2}}
+    command: ros2 launch pcstream_receiver receiver.launch.py
+
+  sender:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args: {ROS_DISTRO: foxy, SIDE: sender}
+    environment: {ROS_DOMAIN_ID: "41"}
+    cap_add: [NET_ADMIN]          # for tools/netem.sh
+    volumes: ["../tools:/ws/tools:ro"]
+    networks: {link: {ipv4_address: 172.28.0.3}}
+    depends_on: [receiver]
+    command: ros2 launch pcstream_sender fake_sender.launch.py dest_host:=172.28.0.2
+
+networks:
+  link:
+    ipam:
+      config: [{subnet: 172.28.0.0/24}]

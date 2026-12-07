@@ -1,0 +1,10 @@
+# /etc/wireguard/wg0.conf on the OPERATOR PC (receiver). Example values only.
+[Interface]
+Address = 10.8.0.2/24
+PrivateKey = <operator private key>
+ListenPort = 51820
+MTU = 1220
+
+[Peer]
+PublicKey = <robot public key>
+AllowedIPs = 10.8.0.1/32
