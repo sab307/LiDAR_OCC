@@ -1,0 +1,43 @@
+# Parameters of pcstream_sender. Keep the number types as written here:
+# on Jazzy a float parameter rejects an integer value and vice versa.
+/**:
+  ros__parameters:
+    # --- where to send ---------------------------------------------------
+    dest_host: "10.8.0.2"        # operator's WireGuard address
+    dest_port: 47000
+    bind_host: "0.0.0.0"         # set to the robot's WireGuard address to pin the interface
+    bind_port: 0                 # 0 = any free port
+
+    # --- input from ouster-ros --------------------------------------------
+    range_topic: "/ouster/range_image"
+    intensity_topic: "/ouster/signal_image"
+    metadata_topic: "/ouster/metadata"
+    metadata_file: ""            # path to the sensor's metadata JSON; overrides the topic
+    use_intensity: true
+    range_unit_in_mm: 4          # ouster-ros range_image is in 4 mm steps
+    intensity_shift: 8           # 16-bit signal image -> 8 bit
+    destaggered: true            # ouster-ros images are destaggered
+    frame_rate: 10.0
+    sync_slop_ms: 1.0            # range/intensity stamps must agree within this
+
+    # --- packets ----------------------------------------------------------
+    max_datagram: 1150           # largest UDP payload, see README "MTU"
+    chunk_cols: 16               # columns per chunk before any split
+    codec: "zlib"                # zlib | lz4 | raw (lz4 needs python3-lz4 on both sides)
+    pace_fraction: 0.6           # spread a frame's packets over this part of the period
+    wire_overhead: 88            # bytes per packet below our payload: IP+UDP 28 + WireGuard 60
+
+    # --- loss protection ----------------------------------------------------
+    fec_percent: 0               # fixed repair overhead in percent, 0 = none
+    fec_auto: true               # switch to 15 % while measured loss exceeds 1 %
+
+    # --- rate control -------------------------------------------------------
+    min_bitrate: 300000.0
+    max_bitrate: 8000000.0
+    start_bitrate: 2000000.0
+    qdelay_low_ms: 20.0          # below: raise the rate
+    qdelay_high_ms: 60.0         # above: cut the rate
+    start_level: 3               # ladder index used until feedback arrives
+    fixed_level: -1              # >= 0 pins a ladder level and disables adaptation
+    ladder: ""                   # "col_step:range_unit_mm:fps_div:crop_deg,..." ; empty = built-in
+    crop_center_deg: 0.0         # 0 = image centre = sensor front (os_sensor +x)
