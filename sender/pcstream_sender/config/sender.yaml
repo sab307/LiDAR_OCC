@@ -22,7 +22,9 @@
 
     # --- packets ----------------------------------------------------------
     max_datagram: 1150           # largest UDP payload, see README "MTU"
-    chunk_cols: 16               # columns per chunk before any split
+    chunk_cols: 16               # most columns per chunk (adaptive_chunks may use fewer)
+    adaptive_chunks: true        # size chunks from the last frame so they fit without splitting
+    encode_thread: true          # encode in a worker thread, not in the ROS image callback
     codec: "zlib"                # zlib | lz4 | raw (lz4 needs python3-lz4 on both sides)
     pace_fraction: 0.6           # spread a frame's packets over this part of the period
     wire_overhead: 88            # bytes per packet below our payload: IP+UDP 28 + WireGuard 60

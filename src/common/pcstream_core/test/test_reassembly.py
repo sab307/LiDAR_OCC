@@ -155,3 +155,33 @@ def test_ladder_parsing():
     for bad in ("", "1:4:1", "0:4:1:360", "1:4:1:400"):
         with pytest.raises(ValueError):
             packetizer.parse_ladder(bad)
+
+
+@pytest.mark.parametrize("rows", [64, 128])
+def test_adaptive_chunks_stop_splitting_and_stay_lossless(rows):
+    meta = synth.default_meta(rows, 1024)
+    sc = synth.SyntheticScene(meta, seed=7)
+    fixed = packetizer.FrameEncoder(chunk_cols=16, adaptive_chunks=False)
+    adaptive = packetizer.FrameEncoder(chunk_cols=16, adaptive_chunks=True)
+    for k in range(3):
+        rng, inten = sc.frame(0.1 * k)
+        fixed.encode(rng, inten, k, FULL)
+        before = adaptive.splits
+        pk = adaptive.encode(rng, inten, k, FULL)
+        out = _feed(reassembly.Reassembler(), _dgrams(pk))
+        assert np.array_equal(out[0].range_mm, rng.astype(np.uint32) * 4)
+        assert np.array_equal(out[0].intensity, inten)
+    # after the first frame the estimate keeps chunks inside one datagram
+    assert adaptive.splits - before <= 2
+    assert adaptive.chunk_cols_now < 16
+    assert fixed.splits > 10 * max(1, adaptive.splits - before)
+
+
+def test_adaptive_chunks_reset_when_the_image_size_changes(scene):
+    enc = packetizer.FrameEncoder(chunk_cols=16, adaptive_chunks=True)
+    rng, inten = scene.frame(0.0)
+    enc.encode(rng, inten, 1, FULL)
+    enc.encode(rng, inten, 2, FULL)
+    assert enc.chunk_cols_now <= 16
+    enc.encode(rng, None, 3, FULL)  # different layout: estimate no longer applies
+    assert enc.chunk_cols_now == 16

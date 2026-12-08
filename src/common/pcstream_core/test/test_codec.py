@@ -53,3 +53,31 @@ def test_lz4_roundtrip_if_installed():
 def test_malformed_input_raises_value_error(payload, codec_id):
     with pytest.raises(ValueError):
         codec.decode_block(payload, codec_id, 32, 1, True)
+
+
+def _scene_images(rows=64, width=1024):
+    rng, inten = synth.SyntheticScene(synth.default_meta(rows, width), seed=6).frame(0.4)
+    return rng.astype(np.uint16), inten.astype(np.uint8)
+
+
+@pytest.mark.parametrize("with_intensity", [True, False])
+@pytest.mark.parametrize("codec_id", [wire.CODEC_RAW, wire.CODEC_ZLIB])
+def test_frame_planes_match_encode_block(with_intensity, codec_id):
+    rng, inten = _scene_images()
+    noise = np.random.RandomState(2).randint(0, 65536, rng.shape).astype(np.uint16)
+    for img in (rng, noise):
+        it = inten if with_intensity else None
+        planes = codec.FramePlanes(img, it)
+        for a, b in ((0, 1), (0, 16), (7, 8), (100, 133), (1000, 1024)):
+            expect = codec.encode_block(img[:, a:b], None if it is None else it[:, a:b], codec_id)
+            assert planes.encode(a, b, codec_id) == expect
+
+
+def test_frame_planes_rejects_bad_span_and_shape():
+    rng, inten = _scene_images(32, 64)
+    planes = codec.FramePlanes(rng, inten)
+    for a, b in ((-1, 2), (5, 5), (60, 65)):
+        with pytest.raises(ValueError):
+            planes.raw(a, b)
+    with pytest.raises(ValueError):
+        codec.FramePlanes(rng, inten[:, :10])
