@@ -52,7 +52,10 @@ class SenderNode(Node):
             pace_fraction=p("pace_fraction", 0.6),
             wire_overhead=p("wire_overhead", 88), controller=controller,
             fixed_level=p("fixed_level", -1), start_level=p("start_level", 3),
-            in_unit_mm=self.range_unit_in_mm, destaggered=p("destaggered", True))
+            in_unit_mm=self.range_unit_in_mm, destaggered=p("destaggered", True),
+            adaptive_chunks=p("adaptive_chunks", True),
+            encode_thread=p("encode_thread", True))
+        self._encode_errors_seen = 0
 
         self._range = None      # (stamp_ns, array)
         self._inten = None
@@ -166,10 +169,15 @@ class SenderNode(Node):
         if self._ticks % 5 == 0:
             self.get_logger().info(
                 "level %d (cols/%d, %d mm, fps/%d, %d deg)  %.2f of %.2f Mbit/s  "
-                "queue %.0f ms  loss %.1f%%  fec %d%%" % (
+                "queue %.0f ms  loss %.1f%%  fec %d%%  encode %.0f ms  chunk %d cols%s" % (
                     s["level_index"], s["col_step"], s["range_unit_mm"], s["fps_div"],
                     s["crop_deg"], s["measured_bps"] / 1e6, s["target_bps"] / 1e6,
-                    s["qdelay_ms"], 100.0 * s["loss"], s["fec_percent"]))
+                    s["qdelay_ms"], 100.0 * s["loss"], s["fec_percent"],
+                    s["encode_ms"], s["chunk_cols"],
+                    "  superseded %d" % s["frames_superseded"] if s["frames_superseded"] else ""))
+        if s["encode_errors"] > self._encode_errors_seen:
+            self._encode_errors_seen = s["encode_errors"]
+            self._warn("encode", "frame not sent: %s" % self.endpoint.last_encode_error)
         if s["oversize_errors"]:
             self._warn("mtu", "%d datagrams exceeded the path MTU: lower max_datagram"
                        % s["oversize_errors"], period=10.0)
