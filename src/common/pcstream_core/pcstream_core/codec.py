@@ -71,13 +71,86 @@ def encode_block(rng, inten=None, codec=wire.CODEC_ZLIB, level=1):
     if inten is not None:
         inten = np.ascontiguousarray(inten, dtype=np.uint8)
         parts.append(_zigzag(_residual(inten), 8).T.tobytes())
-    raw = b"".join(parts)
+    return _pack(b"".join(parts), codec, level)
+
+
+def _pack(raw, codec, level):
+    """Compress raw block bytes; fall back to CODEC_RAW when that does not help."""
     if codec == wire.CODEC_RAW:
         return wire.CODEC_RAW, raw
     comp = _compress(raw, codec, level)
     if len(comp) >= len(raw):
         return wire.CODEC_RAW, raw
     return codec, comp
+
+
+class FramePlanes(object):
+    """Whole-frame preparation for encode_block.
+
+    encode_block predicts, zigzags and splits every chunk separately, which
+    costs many small numpy calls per frame. FramePlanes does that work once
+    for the whole (already column-selected) frame and keeps two predictions
+    of every pixel, both as column-major byte planes:
+
+      H: from the left neighbour  (used for all but a chunk's first column)
+      V: from the pixel above     (used for a chunk's first column)
+
+    encode(a, b) then only slices bytes and compresses. Its output is
+    byte-identical to encode_block(rng[:, a:b], inten[:, a:b]), so every chunk
+    still decodes on its own with decode_block.
+    """
+
+    def __init__(self, rng, inten=None):
+        rng = np.ascontiguousarray(rng, dtype=np.uint16)
+        self.rows, self.width = rng.shape
+        self._lo_h, self._hi_h, self._lo_v, self._hi_v = self._planes16(rng)
+        self._i_h = self._i_v = None
+        if inten is not None:
+            inten = np.ascontiguousarray(inten, dtype=np.uint8)
+            if inten.shape != rng.shape:
+                raise ValueError("range and intensity images differ in size")
+            h, v = self._predict(inten)
+            self._i_h = np.ascontiguousarray(_zigzag(h, 8).T)
+            self._i_v = np.ascontiguousarray(_zigzag(v, 8).T)
+
+    @staticmethod
+    def _predict(a):
+        """Residuals of a from its left neighbour (h) and from the pixel above (v).
+
+        Column 0 of h is never used: a chunk always starts with a v column.
+        Unsigned wrap-around is intended, as in _residual.
+        """
+        h = a.copy()
+        h[:, 1:] -= a[:, :-1]
+        v = a.copy()
+        v[1:, :] -= a[:-1, :]
+        return h, v
+
+    def _planes16(self, rng):
+        h, v = self._predict(rng)
+        zh = _zigzag(h, 16).T  # (width, rows): column-major byte order
+        zv = _zigzag(v, 16).T
+        return (np.ascontiguousarray(zh & 0xFF).astype(np.uint8),
+                np.ascontiguousarray(zh >> 8).astype(np.uint8),
+                np.ascontiguousarray(zv & 0xFF).astype(np.uint8),
+                np.ascontiguousarray(zv >> 8).astype(np.uint8))
+
+    def raw(self, a, b):
+        """Uncompressed block bytes for columns a..b-1, as encode_block builds them."""
+        if not 0 <= a < b <= self.width:
+            raise ValueError("column span %d..%d outside 0..%d" % (a, b, self.width))
+        parts = [self._lo_v[a].tobytes(), self._lo_h[a + 1:b].tobytes(),
+                 self._hi_v[a].tobytes(), self._hi_h[a + 1:b].tobytes()]
+        if self._i_h is not None:
+            parts += [self._i_v[a].tobytes(), self._i_h[a + 1:b].tobytes()]
+        return b"".join(parts)
+
+    def raw_size(self, n_cols):
+        return self.rows * n_cols * (3 if self._i_h is not None else 2)
+
+    def encode(self, a, b, codec=wire.CODEC_ZLIB, level=1):
+        """Same result as encode_block(rng[:, a:b], inten[:, a:b], codec, level)."""
+        return _pack(self.raw(a, b), codec, level)
 
 
 def decode_block(payload, codec, rows, n_cols, has_intensity):

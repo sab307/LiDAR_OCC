@@ -53,9 +53,14 @@ class SenderEndpoint(object):
                  fec_percent=0, fec_auto=True, frame_period_s=0.1,
                  pace_fraction=0.6, wire_overhead=88, controller=None,
                  fixed_level=-1, start_level=3, in_unit_mm=4, destaggered=True,
-                 crop_center_col=None, meta_interval_s=1.0):
+                 crop_center_col=None, meta_interval_s=1.0, adaptive_chunks=True,
+                 encode_thread=True):
         self.dest = (socket.gethostbyname(dest[0]), int(dest[1]))
-        self.encoder = FrameEncoder(max_datagram, chunk_cols, codec_id)
+        self.encoder = FrameEncoder(max_datagram, chunk_cols, codec_id,
+                                    adaptive_chunks=adaptive_chunks)
+        # encode_thread: submit() only stores the frame and a worker thread
+        # encodes it, so the caller (the ROS image callback) is never blocked.
+        self.encode_thread = encode_thread
         self.controller = controller or DelayController()
         self.selector = LevelSelector(
             ladder, start_index=fixed_level if fixed_level >= 0 else start_level)
@@ -73,7 +78,11 @@ class SenderEndpoint(object):
         self._sock = _open_socket(bind)
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
-        self._pending = None
+        self._pending = None       # encoded packets waiting for the pacer
+        self._input = None         # latest submitted frame waiting for the encoder thread
+        self._input_cond = threading.Condition(self._lock)
+        self.encode_ms = 0.0       # smoothed encode time per frame
+        self.last_encode_error = ""
         self._meta_parts = []
         self._seq = 0
         self._frame_counter = 0
@@ -86,12 +95,16 @@ class SenderEndpoint(object):
             "frames_in": 0, "frames_sent": 0, "frames_skipped": 0,
             "frames_replaced": 0, "packets_sent": 0, "bytes_sent": 0,
             "oversize_errors": 0, "send_errors": 0, "feedback_rx": 0,
+            "frames_superseded": 0, "encode_errors": 0,
         }
 
     # -- lifecycle ---------------------------------------------------------
     def start(self):
         self._running = True
-        for fn in (self._pacer_loop, self._rx_loop):
+        loops = [self._pacer_loop, self._rx_loop]
+        if self.encode_thread:
+            loops.append(self._encode_loop)
+        for fn in loops:
             t = threading.Thread(target=fn, daemon=True)
             t.start()
             self._threads.append(t)
@@ -100,6 +113,7 @@ class SenderEndpoint(object):
         self._running = False
         with self._cond:
             self._cond.notify_all()
+            self._input_cond.notify_all()
         for t in self._threads:
             t.join(timeout=1.0)
         self._sock.close()
@@ -117,24 +131,64 @@ class SenderEndpoint(object):
 
     def submit(self, range_img, intensity_img, sensor_ts_ns):
         """Queue one frame for sending. Returns False when it was skipped
-        because the current level sends only every Nth frame."""
+        because the current level sends only every Nth frame.
+
+        With encode_thread the frame is only stored (the arrays are kept by
+        reference, so the caller must not modify them afterwards) and the
+        encoder thread encodes it; a frame still waiting when a newer one
+        arrives is dropped (frames_superseded). Without encode_thread the
+        frame is encoded here and encoding errors raise ValueError.
+        """
         with self._lock:
             level = self.selector.level
-            fec_pct = self._fec_now
             self.stats_counters["frames_in"] += 1
             self._frame_counter += 1
             if self._frame_counter % level.fps_div:
                 self.stats_counters["frames_skipped"] += 1
                 return False
+            if self.encode_thread:
+                if self._input is not None:
+                    self.stats_counters["frames_superseded"] += 1
+                self._input = (range_img, intensity_img, sensor_ts_ns)
+                self._input_cond.notify()
+                return True
+        self._encode_and_queue(range_img, intensity_img, sensor_ts_ns)
+        return True
+
+    def _encode_and_queue(self, range_img, intensity_img, sensor_ts_ns):
+        """Encode one frame with the current level and FEC, hand it to the pacer."""
+        with self._lock:
+            level = self.selector.level
+            fec_pct = self._fec_now
+        t0 = time.monotonic()
         packets = self.encoder.encode(
             range_img, intensity_img, sensor_ts_ns, level, self.in_unit_mm,
             self.destaggered, self.crop_center_col, fec_pct)
+        dt_ms = (time.monotonic() - t0) * 1e3
         with self._cond:
+            if self.encode_ms <= 0:
+                self.encode_ms = dt_ms
+            else:
+                self.encode_ms += 0.2 * (dt_ms - self.encode_ms)
             if self._pending is not None:
                 self.stats_counters["frames_replaced"] += 1
             self._pending = (packets, level)
             self._cond.notify()
-        return True
+
+    def _encode_loop(self):
+        while self._running:
+            with self._input_cond:
+                while self._running and self._input is None:
+                    self._input_cond.wait(timeout=0.1)
+                job, self._input = self._input, None
+            if job is None:
+                continue
+            try:
+                self._encode_and_queue(*job)
+            except ValueError as exc:
+                with self._lock:
+                    self.stats_counters["encode_errors"] += 1
+                    self.last_encode_error = str(exc)
 
     # -- threads -----------------------------------------------------------
     def _send(self, ptype, tail):
@@ -237,6 +291,9 @@ class SenderEndpoint(object):
                 "loss": self.controller.loss_ewma,
                 "fec_percent": self._fec_now,
                 "rtt_ms": None if self.rtt_s is None else self.rtt_s * 1e3,
+                "encode_ms": self.encode_ms,
+                "chunk_cols": self.encoder.chunk_cols_now,
+                "chunk_splits": self.encoder.splits,
             })
         return s
 

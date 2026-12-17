@@ -4,14 +4,14 @@
   ros__parameters:
     # --- where to send ---------------------------------------------------
     dest_host: "10.8.0.2"        # operator's WireGuard address
-    dest_port: 47000
+    dest_port: 47002
     bind_host: "0.0.0.0"         # set to the robot's WireGuard address to pin the interface
     bind_port: 0                 # 0 = any free port
 
     # --- input from ouster-ros --------------------------------------------
-    range_topic: "/ouster/range_image"
-    intensity_topic: "/ouster/signal_image"
-    metadata_topic: "/ouster/metadata"
+    range_topic: "/os_b/range_image"
+    intensity_topic: "/os_b/signal_image"
+    metadata_topic: "/os_b/metadata"
     metadata_file: ""            # path to the sensor's metadata JSON; overrides the topic
     use_intensity: true
     range_unit_in_mm: 4          # ouster-ros range_image is in 4 mm steps
@@ -22,7 +22,9 @@
 
     # --- packets ----------------------------------------------------------
     max_datagram: 1150           # largest UDP payload, see README "MTU"
-    chunk_cols: 16               # columns per chunk before any split
+    chunk_cols: 16               # most columns per chunk (adaptive_chunks may use fewer)
+    adaptive_chunks: true        # size chunks from the last frame so they fit without splitting
+    encode_thread: true          # encode in a worker thread, not in the ROS image callback
     codec: "zlib"                # zlib | lz4 | raw (lz4 needs python3-lz4 on both sides)
     pace_fraction: 0.6           # spread a frame's packets over this part of the period
     wire_overhead: 88            # bytes per packet below our payload: IP+UDP 28 + WireGuard 60
